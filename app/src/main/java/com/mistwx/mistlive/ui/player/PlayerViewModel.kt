@@ -34,6 +34,7 @@ data class StreamInfoSnapshot(
     val channelId: String = "",
     val stateText: String = "idle",
     val resolutionText: String = "-",
+    val frameRateText: String = "-",
     val bitrateText: String = "-",
     val bandwidthText: String = "-",
     val memoryText: String = "normal",
@@ -145,11 +146,60 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _osdState.update { it.copy(captionStatus = status) }
     }
 
+    fun wakeOrRestartOsd() {
+        val current = _osdState.value
+        if (current.sleepBannerVisible) {
+            cancelSleepTimer()
+            return
+        }
+        _osdState.update { it.copy(visible = true) }
+        if (!_osdState.value.settingsOpen) {
+            restartIdleTimer()
+        }
+    }
+
+    fun toggleSettingsFromTouch() {
+        _osdState.update {
+            val open = !it.settingsOpen
+            it.copy(
+                visible = true,
+                focusedControl = if (open) OsdControl.COG else it.focusedControl,
+                settingsOpen = open,
+                settingsRow = 0
+            )
+        }
+        if (_osdState.value.settingsOpen) {
+            idleJob?.cancel()
+        } else {
+            restartIdleTimer()
+        }
+    }
+
+    fun activateSettingsRow(row: Int) {
+        val clamped = row.coerceIn(0, 2)
+        _osdState.update { it.copy(settingsRow = clamped, visible = true, settingsOpen = true) }
+        when (clamped) {
+            0 -> {
+                val id = activeChannelId
+                if (id.isNotEmpty()) {
+                    viewModelScope.launch { favoritesStore.toggleFavorite(id) }
+                }
+            }
+            1 -> stepSleepTimer(1)
+            2 -> _osdState.update { it.copy(streamInfoOn = !it.streamInfoOn) }
+        }
+    }
+
+    fun dismissSleepBanner() {
+        cancelSleepTimer()
+    }
+
     fun updatePlayerStats(
         playbackStateLabel: String,
         bufferedPercent: Int?,
         videoWidth: Int,
         videoHeight: Int,
+        videoFrameRate: Float,
         videoBitrateBps: Int,
         bandwidthBps: Long
     ) {
@@ -163,6 +213,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             "Resolution: -"
         }
+        val fpsLine = "Frame rate: ${formatFrameRate(videoFrameRate)}"
         val bitrateLine = "Bitrate: ${formatBitrate(videoBitrateBps.toLong())}"
         val bandwidthLine = "Measured bandwidth: ${formatBitrate(bandwidthBps)}"
         val memoryLine = "Memory: ${readMemoryStatus()}"
@@ -173,6 +224,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             channelId = "Channel: $activeChannelId",
             stateText = stateLine,
             resolutionText = resLine,
+            frameRateText = fpsLine,
             bitrateText = bitrateLine,
             bandwidthText = bandwidthLine,
             memoryText = memoryLine,
@@ -310,6 +362,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val info = ActivityManager.MemoryInfo()
         am.getMemoryInfo(info)
         return if (info.lowMemory) "low" else "normal"
+    }
+
+    private fun formatFrameRate(fps: Float): String {
+        if (fps <= 0f) return "-"
+        val rounded = fps.toInt()
+        return if (kotlin.math.abs(fps - rounded) < 0.05f) {
+            "$rounded fps"
+        } else {
+            String.format(Locale.US, "%.2f fps", fps)
+        }
     }
 
     private fun formatBitrate(bps: Long): String {

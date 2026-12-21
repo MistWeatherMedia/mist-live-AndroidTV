@@ -58,7 +58,7 @@ class ChannelAndScheduleRepositoryTest {
         assertEquals("wlce", result[0].id)
         assertEquals("Live weather & music\nLine 2", result[0].description)
         assertEquals(
-            "https://api.mistlive.tv/api/v1.5/image/0e99a45f-4a97-4dc9-8f7e-ba61d4638e42?width=256&height=256&fit=inside&format=png",
+            "https://api.mistlive.tv/api/v1.5/image/0e99a45f-4a97-4dc9-8f7e-ba61d4638e42?width=256&height=256&fit=inside",
             result[0].iconUrl
         )
         assertEquals("https://capture.mistlive.tv/wlce.hq.webp?v=1700000000", result[0].thumbnailUrl)

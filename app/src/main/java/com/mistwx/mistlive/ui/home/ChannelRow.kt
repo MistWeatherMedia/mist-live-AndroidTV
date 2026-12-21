@@ -7,6 +7,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -23,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +37,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -51,8 +54,10 @@ import com.mistwx.mistlive.ui.theme.MistColors
 import com.mistwx.mistlive.ui.theme.MistLiveTheme
 import com.mistwx.mistlive.ui.theme.Ui
 import com.mistwx.mistlive.ui.theme.ui
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.roundToInt
 
 private const val ROW_CONTAINER_Y = 100
 private const val ROW_CONTAINER_HEIGHT = 160
@@ -100,6 +105,7 @@ fun ChannelRow(
     hasFavorites: Boolean,
     focusedIndex: Int,
     onItemClick: (Int, RowItem) -> Unit,
+    onSetFocusedIndex: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
@@ -109,10 +115,12 @@ fun ChannelRow(
     val focusInRowPx = with(density) { focusInRowX.ui().toPx() }
     val firstNormalIndex = items.indexOfFirst { it is RowItem.Normal }
     val scrollAnim = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
     var hasInitializedScroll by remember { mutableStateOf(false) }
+    var isDragging by remember { mutableStateOf(false) }
 
     LaunchedEffect(focusedIndex, items.size, stepPx) {
-        if (items.isNotEmpty() && focusedIndex in items.indices && stepPx > 0f) {
+        if (!isDragging && items.isNotEmpty() && focusedIndex in items.indices && stepPx > 0f) {
             val targetPx = focusedIndex * stepPx
             if (!hasInitializedScroll) {
                 scrollAnim.snapTo(targetPx)
@@ -128,12 +136,53 @@ fun ChannelRow(
 
     val clipWidth = Ui.ROW_CLIP_RIGHT - Ui.ROW_CLIP_LEFT
     val iconTopInContainer = Ui.ROW_Y - ROW_CONTAINER_Y
+    val maxScrollPx = ((items.size - 1).coerceAtLeast(0)) * stepPx
 
     Box(
         modifier = modifier
             .offset(x = Ui.ROW_CLIP_LEFT.ui(), y = ROW_CONTAINER_Y.ui())
             .size(width = clipWidth.ui(), height = ROW_CONTAINER_HEIGHT.ui())
             .clipToBounds()
+            .pointerInput(stepPx, items.size) {
+                if (stepPx <= 0f || items.isEmpty()) return@pointerInput
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        isDragging = true
+                    },
+                    onDragEnd = {
+                        val targetIndex = (scrollAnim.value / stepPx)
+                            .roundToInt()
+                            .coerceIn(0, items.lastIndex)
+                        isDragging = false
+                        onSetFocusedIndex(targetIndex)
+                        scope.launch {
+                            scrollAnim.animateTo(
+                                targetValue = targetIndex * stepPx,
+                                animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing)
+                            )
+                        }
+                    },
+                    onDragCancel = {
+                        val targetIndex = (scrollAnim.value / stepPx)
+                            .roundToInt()
+                            .coerceIn(0, items.lastIndex)
+                        isDragging = false
+                        onSetFocusedIndex(targetIndex)
+                        scope.launch {
+                            scrollAnim.animateTo(
+                                targetValue = targetIndex * stepPx,
+                                animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing)
+                            )
+                        }
+                    },
+                    onHorizontalDrag = { _, dragAmount ->
+                        val nextOffset = (scrollAnim.value - dragAmount).coerceIn(0f, maxScrollPx)
+                        scope.launch {
+                            scrollAnim.snapTo(nextOffset)
+                        }
+                    }
+                )
+            }
     ) {
         Box(
             modifier = Modifier

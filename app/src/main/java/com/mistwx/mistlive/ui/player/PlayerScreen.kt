@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,8 +33,15 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.C
@@ -43,13 +51,14 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.mistwx.mistlive.ui.common.touchClick
 import androidx.tv.material3.Button
 import androidx.tv.material3.Text
 import com.mistwx.mistlive.domain.Channel
@@ -67,18 +76,48 @@ private data class CaptionTrackOption(
     val trackIndex: Int
 )
 
+private const val MAX_AUTO_RETRIES = 3
+
+private fun isCertificateProblem(error: PlaybackException): Boolean =
+    generateSequence<Throwable>(error) { it.cause }.any {
+        it is javax.net.ssl.SSLException || it is java.security.cert.CertificateException
+    }
+
+private fun friendlyMessage(error: PlaybackException): String = when {
+    isCertificateProblem(error) ->
+        "Secure connection failed. This device may not trust the server."
+    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+        "Can't connect right now. Check your internet connection."
+    error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ->
+        "This stream isn't available right now."
+    else -> "Something went wrong playing this channel."
+}
+
 @OptIn(UnstableApi::class)
 @Composable
 fun PlayerScreen(
     channel: Channel,
     onBack: () -> Unit,
+    inPip: Boolean = false,
     playerViewModel: PlayerViewModel = viewModel()
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val osdState by playerViewModel.osdState.collectAsStateWithLifecycle()
     val streamInfo by playerViewModel.streamInfo.collectAsStateWithLifecycle()
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var captionIndex by remember { mutableIntStateOf(0) }
+    var stoppedForBackground by remember { mutableStateOf(false) }
+    var errorDetail by remember { mutableStateOf("") }
+    var retryAttempt by remember { mutableIntStateOf(0) }
+    var reconnecting by remember { mutableStateOf(false) }
+    val appVersion = remember {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull() ?: "?"
+    }
     val playerFocusRequester = remember { FocusRequester() }
 
     val bandwidthMeter = remember { DefaultBandwidthMeter.Builder(context).build() }
@@ -102,6 +141,31 @@ fun PlayerScreen(
                 playWhenReady = true
                 prepare()
             }
+    }
+
+    DisposableEffect(lifecycleOwner, exoPlayer) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    stoppedForBackground = true
+                    exoPlayer.playWhenReady = false
+                    exoPlayer.stop()
+                }
+                Lifecycle.Event.ON_START -> {
+                    if (stoppedForBackground && errorMessage == null) {
+                        stoppedForBackground = false
+                        exoPlayer.setMediaItem(MediaItem.fromUri(channel.streamUrl))
+                        exoPlayer.playWhenReady = true
+                        exoPlayer.prepare()
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     LaunchedEffect(channel.id) {
@@ -141,6 +205,7 @@ fun PlayerScreen(
                 bufferedPercent = bufferedPct,
                 videoWidth = videoFormat?.width ?: 0,
                 videoHeight = videoFormat?.height ?: 0,
+                videoFrameRate = videoFormat?.frameRate ?: 0f,
                 videoBitrateBps = videoFormat?.bitrate ?: 0,
                 bandwidthBps = bandwidthMeter.bitrateEstimate
             )
@@ -162,15 +227,42 @@ fun PlayerScreen(
         }
     }
 
+    DisposableEffect(Unit) {
+        val window = (context as? Activity)?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        controller?.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller?.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                errorMessage = error.localizedMessage ?: "Unable to play stream"
+                android.util.Log.e("PlayerScreen", "Playback error: ${error.errorCodeName}", error)
+                errorDetail = error.errorCodeName
+                if (!isCertificateProblem(error) && retryAttempt < MAX_AUTO_RETRIES) {
+                    reconnecting = true
+                    retryAttempt += 1
+                } else {
+                    reconnecting = false
+                    errorMessage = friendlyMessage(error)
+                }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) {
-                    errorMessage = "Stream ended"
+                when (playbackState) {
+                    Player.STATE_READY -> {
+                        reconnecting = false
+                        retryAttempt = 0
+                    }
+                    Player.STATE_ENDED -> {
+                        reconnecting = false
+                        errorDetail = "STREAM_ENDED"
+                        errorMessage = "This stream has ended."
+                    }
                 }
             }
         }
@@ -179,6 +271,14 @@ fun PlayerScreen(
             exoPlayer.removeListener(listener)
             exoPlayer.release()
         }
+    }
+
+    LaunchedEffect(retryAttempt, exoPlayer) {
+        if (retryAttempt == 0) return@LaunchedEffect
+        delay(retryAttempt * 2_000L)
+        exoPlayer.setMediaItem(MediaItem.fromUri(channel.streamUrl))
+        exoPlayer.playWhenReady = true
+        exoPlayer.prepare()
     }
 
     fun cycleCaptions() {
@@ -228,6 +328,13 @@ fun PlayerScreen(
             .background(Color.Black)
             .focusRequester(playerFocusRequester)
             .focusable()
+            .pointerInput(errorMessage) {
+                if (errorMessage == null) {
+                    detectTapGestures {
+                        playerViewModel.wakeOrRestartOsd()
+                    }
+                }
+            }
             .onPreviewKeyEvent { event ->
                 if (errorMessage != null) return@onPreviewKeyEvent false
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -238,7 +345,9 @@ fun PlayerScreen(
                     Key.DirectionLeft -> OsdKey.LEFT
                     Key.DirectionRight -> OsdKey.RIGHT
                     Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> OsdKey.OK
-                    Key.Back, Key.Escape -> return@onPreviewKeyEvent false
+                    Key.Back, Key.Escape,
+                    Key.VolumeUp, Key.VolumeDown, Key.VolumeMute,
+                    Key.AppSwitch -> return@onPreviewKeyEvent false
                     else -> OsdKey.OTHER
                 }
                 val action = playerViewModel.onKey(osdKey)
@@ -265,22 +374,58 @@ fun PlayerScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        if (errorMessage == null) {
-            OsdOverlay(
-                channel = channel,
-                state = osdState,
-                onFadeFinished = { playerViewModel.onOsdFadeFinished() }
-            )
-            if (osdState.streamInfoOn) {
-                StreamInfoPanel(snapshot = streamInfo)
+        if (reconnecting && errorMessage == null) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Reconnecting\u2026",
+                    fontFamily = GeistFontFamily,
+                    fontSize = 22.uiSp(),
+                    color = Color.White
+                )
             }
-            if (osdState.sleepBannerVisible) {
-                SleepBanner(remainingSec = osdState.sleepRemainingSec)
+        }
+
+        if (errorMessage == null) {
+            if (!inPip) {
+                OsdOverlay(
+                    channel = channel,
+                    state = osdState,
+                    onFadeFinished = { playerViewModel.onOsdFadeFinished() },
+                    onCcClick = {
+                        playerViewModel.wakeOrRestartOsd()
+                        cycleCaptions()
+                    },
+                    onCogClick = { playerViewModel.toggleSettingsFromTouch() },
+                    onSettingsRowClick = { row -> playerViewModel.activateSettingsRow(row) }
+                )
+                if (osdState.streamInfoOn) {
+                    StreamInfoPanel(snapshot = streamInfo)
+                }
+                if (osdState.sleepBannerVisible) {
+                    SleepBanner(
+                        remainingSec = osdState.sleepRemainingSec,
+                        onCancel = { playerViewModel.dismissSleepBanner() }
+                    )
+                }
             }
         } else {
             val retryFocusRequester = remember { FocusRequester() }
             LaunchedEffect(Unit) {
                 retryFocusRequester.requestFocus()
+            }
+
+            val retryNow: () -> Unit = {
+                errorMessage = null
+                errorDetail = ""
+                retryAttempt = 0
+                reconnecting = false
+                exoPlayer.setMediaItem(MediaItem.fromUri(channel.streamUrl))
+                exoPlayer.playWhenReady = true
+                exoPlayer.prepare()
+                playerFocusRequester.requestFocus()
             }
 
             Box(
@@ -306,17 +451,21 @@ fun PlayerScreen(
                         fontSize = 20.uiSp(),
                         color = MistColors.OverlayDescription
                     )
+                    Spacer(modifier = Modifier.height(8.ui()))
+                    Text(
+                        text = "$errorDetail \u00b7 App v$appVersion \u00b7 " +
+                                "${android.os.Build.MODEL} \u00b7 Android ${android.os.Build.VERSION.RELEASE}",
+                        fontFamily = GeistFontFamily,
+                        fontSize = 13.uiSp(),
+                        color = MistColors.OverlayDescription
+                    )
                     Spacer(modifier = Modifier.height(24.ui()))
                     Row(horizontalArrangement = Arrangement.Center) {
                         Button(
-                            onClick = {
-                                errorMessage = null
-                                exoPlayer.setMediaItem(MediaItem.fromUri(channel.streamUrl))
-                                exoPlayer.playWhenReady = true
-                                exoPlayer.prepare()
-                                playerFocusRequester.requestFocus()
-                            },
-                            modifier = Modifier.focusRequester(retryFocusRequester)
+                            onClick = retryNow,
+                            modifier = Modifier
+                                .focusRequester(retryFocusRequester)
+                                .touchClick(onClick = retryNow)
                         ) {
                             Text(
                                 text = "Retry",
@@ -325,7 +474,10 @@ fun PlayerScreen(
                             )
                         }
                         Spacer(modifier = Modifier.width(20.ui()))
-                        Button(onClick = onBack) {
+                        Button(
+                            onClick = onBack,
+                            modifier = Modifier.touchClick(onClick = onBack)
+                        ) {
                             Text(
                                 text = "Back",
                                 fontFamily = GeistFontFamily,

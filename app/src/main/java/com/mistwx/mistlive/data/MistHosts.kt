@@ -9,7 +9,7 @@ object MistHosts {
     const val PUBLIC_CHANNELS_URL = "$API_BASE/api/public-channels"
 
     fun iconUrl(uuid: String): String =
-        "$API_BASE/api/v1.5/image/$uuid?width=256&height=256&fit=inside&format=png"
+        "$API_BASE/api/v1.5/image/$uuid?width=256&height=256&fit=inside"
 
     fun thumbnailUrl(channelId: String, cacheBuster: Long): String =
         "$CAPTURE_BASE/$channelId.hq.webp?v=$cacheBuster"

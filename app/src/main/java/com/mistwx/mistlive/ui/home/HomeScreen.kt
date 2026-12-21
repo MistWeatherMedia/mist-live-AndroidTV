@@ -26,6 +26,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.mistwx.mistlive.ui.common.touchClick
 import androidx.tv.material3.Button
 import androidx.tv.material3.Text
 import com.mistwx.mistlive.R
@@ -105,7 +106,10 @@ fun HomeScreen(
                         color = Color.White
                     )
                     Spacer(modifier = Modifier.height(20.ui()))
-                    Button(onClick = { viewModel.loadChannels() }) {
+                    Button(
+                        onClick = { viewModel.loadChannels() },
+                        modifier = Modifier.touchClick { viewModel.loadChannels() }
+                    ) {
                         Text(
                             text = "Retry",
                             fontFamily = GeistFontFamily,
@@ -119,6 +123,7 @@ fun HomeScreen(
                     items = state.focusableItems,
                     hasFavorites = state.hasFavorites,
                     focusedIndex = state.focusedIndex,
+                    onSetFocusedIndex = { index -> viewModel.setFocusedIndex(index) },
                     onItemClick = { index, item ->
                         if (index != state.focusedIndex) {
                             viewModel.setFocusedIndex(index)
@@ -134,7 +139,15 @@ fun HomeScreen(
                 )
                 DetailsPanel(
                     focusedItem = state.focusedItem,
-                    scheduleLines = state.scheduleLines
+                    scheduleLines = state.scheduleLines,
+                    onThumbnailClick = {
+                        when (val item = state.focusedItem) {
+                            is RowItem.Favorite -> onPlayChannel(item.channel)
+                            is RowItem.Normal -> onPlayChannel(item.channel)
+                            is RowItem.AddTile -> viewModel.openPrivateChannelDialog()
+                            else -> Unit
+                        }
+                    }
                 )
             }
         }

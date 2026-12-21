@@ -1,12 +1,18 @@
 package com.mistwx.mistlive.ui.theme
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
@@ -17,10 +23,25 @@ data class UiScale(val factor: Float)
 val LocalUiScale = compositionLocalOf { UiScale(1f) }
 @Composable
 fun UiRoot(content: @Composable () -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val factor = constraints.maxWidth / 1280f
-        CompositionLocalProvider(LocalUiScale provides UiScale(factor)) {
-            content()
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black),
+        contentAlignment = Alignment.Center
+    ) {
+        val factor = minOf(constraints.maxWidth / 1280f, constraints.maxHeight / 720f)
+        val density = LocalDensity.current
+        val widthDp = with(density) { (1280f * factor).toDp() }
+        val heightDp = with(density) { (720f * factor).toDp() }
+
+        Box(
+            modifier = Modifier
+                .size(width = widthDp, height = heightDp)
+                .clipToBounds()
+        ) {
+            CompositionLocalProvider(LocalUiScale provides UiScale(factor)) {
+                content()
+            }
         }
     }
 }
@@ -34,6 +55,7 @@ fun Int.ui(): Dp = with(LocalDensity.current) {
 fun Int.uiSp(): TextUnit = with(LocalDensity.current) {
     (this@uiSp * LocalUiScale.current.factor).toSp()
 }
+
 object Ui {
     // Home screen
     const val ROW_Y = 120
@@ -90,7 +112,7 @@ object Ui {
     const val STATS_X = 64
     const val STATS_Y = 190
     const val STATS_W = 400
-    const val STATS_H = 250
+    const val STATS_H = 274
     const val SLEEP_X = 260
     const val SLEEP_Y = 330
     const val SLEEP_W = 760

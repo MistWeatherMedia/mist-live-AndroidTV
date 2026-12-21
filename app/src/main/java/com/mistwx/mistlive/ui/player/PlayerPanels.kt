@@ -1,6 +1,7 @@
 package com.mistwx.mistlive.ui.player
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
@@ -27,6 +28,7 @@ import kotlin.math.ceil
 @Composable
 fun SettingsPanel(
     state: PlayerOsdState,
+    onRowClick: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (!state.settingsOpen) return
@@ -57,18 +59,26 @@ fun SettingsPanel(
 
         rows.forEachIndexed { index, label ->
             val selected = index == state.settingsRow
-            Text(
-                text = label,
-                fontFamily = GeistFontFamily,
-                fontWeight = FontWeight.Normal,
-                fontSize = 20.uiSp(),
-                color = if (selected) Color.White else MistColors.UnselectedRowText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Box(
                 modifier = Modifier
-                    .offset(x = 20.ui(), y = (18 + 48 * index).ui())
-                    .width(360.ui())
-            )
+                    .offset(x = 8.ui(), y = (8 + 48 * index).ui())
+                    .size(width = 384.ui(), height = 44.ui())
+                    .clickable { onRowClick(index) },
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Text(
+                    text = label,
+                    fontFamily = GeistFontFamily,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 20.uiSp(),
+                    color = if (selected) Color.White else MistColors.UnselectedRowText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .offset(x = 12.ui())
+                        .width(360.ui())
+                )
+            }
         }
     }
 }
@@ -82,6 +92,7 @@ fun StreamInfoPanel(
         snapshot.channelId,
         snapshot.stateText,
         snapshot.resolutionText,
+        snapshot.frameRateText,
         snapshot.bitrateText,
         snapshot.bandwidthText,
         snapshot.memoryText,
@@ -117,13 +128,15 @@ fun StreamInfoPanel(
 @Composable
 fun SleepBanner(
     remainingSec: Int,
+    onCancel: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Box(
         modifier = modifier
             .offset(x = Ui.SLEEP_X.ui(), y = Ui.SLEEP_Y.ui())
             .size(width = Ui.SLEEP_W.ui(), height = Ui.SLEEP_H.ui())
-            .background(MistColors.SettingsPanelBg),
+            .background(MistColors.SettingsPanelBg)
+            .clickable(onClick = onCancel),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -165,6 +178,7 @@ private fun PlayerPanelsPreview() {
                     channelId = "Channel: wlce",
                     stateText = "State: ready",
                     resolutionText = "Resolution: 1280x720",
+                    frameRateText = "Frame rate: 60 fps",
                     bitrateText = "Bitrate: 3.5 Mbps",
                     bandwidthText = "Measured bandwidth: 8.2 Mbps",
                     memoryText = "Memory: normal",

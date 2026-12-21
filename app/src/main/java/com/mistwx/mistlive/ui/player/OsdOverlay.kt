@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -78,6 +79,9 @@ fun OsdOverlay(
     channel: Channel,
     state: PlayerOsdState,
     onFadeFinished: () -> Unit,
+    onCcClick: () -> Unit = {},
+    onCogClick: () -> Unit = {},
+    onSettingsRowClick: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val alphaState = animateFloatAsState(
@@ -280,6 +284,7 @@ fun OsdOverlay(
             modifier = Modifier
                 .offset(x = Ui.CC_X.ui(), y = Ui.CC_Y.ui())
                 .size(width = Ui.CC_W.ui(), height = Ui.CC_H.ui())
+                .clickable(onClick = onCcClick)
         )
 
         // Settings
@@ -292,10 +297,14 @@ fun OsdOverlay(
             modifier = Modifier
                 .offset(x = Ui.COG_X.ui(), y = Ui.COG_Y.ui())
                 .size(Ui.COG.ui())
+                .clickable(onClick = onCogClick)
         )
 
         // Settings panel
-        SettingsPanel(state = state)
+        SettingsPanel(
+            state = state,
+            onRowClick = onSettingsRowClick
+        )
     }
 }
 

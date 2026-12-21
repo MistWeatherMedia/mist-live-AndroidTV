@@ -1,6 +1,7 @@
 package com.mistwx.mistlive.ui.home
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
@@ -44,6 +45,7 @@ private const val ADD_TILE_DESCRIPTION =
 fun DetailsPanel(
     focusedItem: RowItem?,
     scheduleLines: HomeScheduleLines,
+    onThumbnailClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (focusedItem == null || focusedItem is RowItem.Divider) return
@@ -92,7 +94,8 @@ fun DetailsPanel(
         Box(
             modifier = Modifier
                 .offset(x = Ui.THUMB_X.ui(), y = Ui.THUMB_Y.ui())
-                .size(width = Ui.THUMB_W.ui(), height = Ui.THUMB_H.ui()),
+                .size(width = Ui.THUMB_W.ui(), height = Ui.THUMB_H.ui())
+                .clickable(onClick = onThumbnailClick),
             contentAlignment = Alignment.Center
         ) {
             if (channel == null) {

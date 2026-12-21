@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.window.Dialog
+import com.mistwx.mistlive.ui.common.touchClick
 import androidx.tv.material3.Button
 import androidx.tv.material3.Text
 import com.mistwx.mistlive.ui.theme.GeistFontFamily
@@ -118,7 +119,8 @@ fun ChannelIdDialog(
             ) {
                 Button(
                     onClick = onDismiss,
-                    enabled = !state.isChecking
+                    enabled = !state.isChecking,
+                    modifier = Modifier.touchClick(enabled = !state.isChecking, onClick = onDismiss)
                 ) {
                     Text(
                         text = "Cancel",
@@ -129,7 +131,8 @@ fun ChannelIdDialog(
                 Spacer(modifier = Modifier.width(16.ui()))
                 Button(
                     onClick = onWatch,
-                    enabled = !state.isChecking
+                    enabled = !state.isChecking,
+                    modifier = Modifier.touchClick(enabled = !state.isChecking, onClick = onWatch)
                 ) {
                     Text(
                         text = if (state.isChecking) "Checking..." else "Watch",
